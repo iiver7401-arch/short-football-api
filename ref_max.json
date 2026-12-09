@@ -1,0 +1,13 @@
+{
+  "2x2": {"ref_max_10m00": 19},
+  "2x2 L2": {"ref_max_10m00": 17},
+  "3x3": {"ref_max_10m00": 10},
+  "3x3 L1": {"ref_max_10m00": 10},
+  "3x3 L2": {"ref_max_10m00": 8},
+  "4x4": {"ref_max_10m00": 9},
+  "4x4 L2": {"ref_max_10m00": 8},
+  "5x5": {"ref_max_10m00": 7},
+  "5x5 L1": {"ref_max_10m00": 11},
+  "D1": {"ref_max_10m00": 18},
+  "Subsoccer": {"ref_max_10m00": 22}
+}
