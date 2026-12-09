@@ -1,2 +1,1 @@
-web: python api.py
-worker: python live.py
+web: python start.py
