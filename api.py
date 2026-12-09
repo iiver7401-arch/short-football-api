@@ -4,11 +4,10 @@ from flask import Flask, jsonify, request
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
-STATE_FILE = ROOT / "data" / "live_state.json"
+STATE_FILE = Path(os.environ.get("LIVE_STATE_PATH", "/tmp/api_data/live_state.json"))
 app = Flask(__name__)
 
 DEMO_KEY = "DEMO"
-# En prod tu mettras tes cles payantes ici ou en variable d'env API_KEYS=key1,key2
 VALID_KEYS = set([k.strip() for k in os.environ.get("API_KEYS", DEMO_KEY).split(",") if k.strip()])
 
 def load_state():
@@ -28,7 +27,6 @@ def check_key():
 
 @app.route("/")
 def home():
-    # Page de vente claire - servie depuis index.html si present
     idx = ROOT / "index.html"
     if idx.exists():
         return idx.read_text(encoding="utf-8"), 200, {"Content-Type":"text/html; charset=utf-8"}
@@ -89,7 +87,6 @@ def live():
     only_anormal = request.args.get("only_anormal","").lower() in ("1","true","yes")
     if only_anormal:
         matches = [m for m in matches if m.get("is_anormal")]
-    # Tri : anormaux d'abord, puis par sec decroissant
     matches = sorted(matches, key=lambda x: (not x.get("is_anormal", False), -x.get("sec",0)))
     return jsonify({
         "updated_at": st.get("updated_at"),
