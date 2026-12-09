@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: short-football-api
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python api.py
+  - type: worker
+    name: short-football-collector
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python live.py

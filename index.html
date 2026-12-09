@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Short Football Live API — Donnée live en 10 secondes</title>
+<style>body{margin:0;font-family:Inter,Arial,sans-serif;background:#f8fafc;color:#0f172a}header{background:#fff;border-bottom:1px solid #e2e8f0;padding:18px 24px;display:flex;justify-content:space-between;align-items:center}header b{font-size:20px}header b span{color:#16a34a}.pill{background:#dcfce7;color:#166534;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700}.hero{max-width:900px;margin:40px auto;padding:0 20px}.hero h1{font-size:42px;line-height:1.1;margin:0}.hero h1 span{color:#16a34a}.hero p{font-size:18px;color:#475569;line-height:1.6}.box{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:20px;margin:20px 0}.box code{background:#0f172a;color:#a7f3d0;padding:14px;display:block;border-radius:8px;overflow:auto;font-size:13px}.btn{display:inline-block;background:#16a34a;color:#fff;padding:14px 22px;border-radius:10px;text-decoration:none;font-weight:700}.btn2{background:#0f172a}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:18px}.card b{font-size:18px}footer{text-align:center;color:#94a3b8;padding:30px}</style></head>
+<body><header><b>Short Football <span>Live API</span></b><span class="pill">● LIVE • 10s • Short Football uniquement</span></header>
+<div class="hero"><h1>La seule API live<br><span>pour le Short Football.</span></h1>
+<p>Les gros fournisseurs couvrent la Premier League. Personne ne couvre le Short Football, Subsoccer, 2X2 en temps réel. Nous oui. Totaux, scores, cotes, minute par minute.</p>
+<div class="box"><b>Teste en 10 secondes — sans inscription :</b><br><br>
+<code>GET /api/v1/live?key=DEMO</code><br><br>
+<a class="btn" href="/api/v1/live?key=DEMO">Voir le live maintenant →</a> &nbsp; <a class="btn btn2" href="/api/v1/example?key=DEMO">Voir un exemple JSON</a>
+<br><br><small>Clé DEMO : 3 jours gratuits • 10 req / min • Donnée réelle</small></div>
+<div class="grid"><div class="card"><b>⚡ Vitesse</b><p>Mise à jour toutes les 10 secondes. Pas 1 minute après.</p></div><div class="card"><b>🎯 Anormal</b><p>On te dit quels matchs sont anormaux : <code>?only_anormal=true</code></p></div><div class="card"><b>🧩 Simple</b><p>Un seul endpoint. Un JSON propre. Pas de doc de 50 pages.</p></div></div>
+<div class="box"><b>Pour les développeurs de bots</b><p>Tu construis un bot ? Tu veux trader le Short Football ? Tu as besoin de : match en cours, minute, score, total actuel, cotes. C'est exactement ce qu'on te donne.</p>
+<code>{
+  "match_id": "123456",
+  "type": "D1",
+  "teams": "Team A vs Team B",
+  "sec": 145,
+  "score": "2-1",
+  "total": 3,
+  "odds_1": 1.85,
+  "is_anormal": false
+}</code></div>
+<div class="box"><b>Prix après l'essai</b><p><b>50$ / mois</b> — Accès complet, sans limite de championnats Short Football.<br>Tu veux tester 3 jours ? Utilise la clé <b>DEMO</b> ci-dessus. Pas de carte, pas d'inscription.</p>
+<a class="btn" href="/api/v1/live?key=DEMO">Commencer l'essai gratuit →</a></div>
+</div><footer>Short Football Live API • Donnée agrégée de matchs • v1</footer></body></html>
