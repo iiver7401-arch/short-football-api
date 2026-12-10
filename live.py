@@ -5,6 +5,23 @@ import requests, json, gzip, zlib, time, os, sys, shutil, csv
 from datetime import datetime, timezone
 from pathlib import Path
 
+# --- REF MAX - calcule sur 16597 lignes ---
+try:
+    REF_MAX_DATA = json.loads(Path("ref_max.json").read_text(encoding="utf-8"))
+except:
+    try:
+        REF_MAX_DATA = json.loads(Path(__file__).parent.joinpath("ref_max.json").read_text(encoding="utf-8"))
+    except:
+        REF_MAX_DATA = {}
+
+def get_ref_max(match_type):
+    if not match_type:
+        return None
+    d = REF_MAX_DATA.get(match_type.strip())
+    if not d:
+        return None
+    return d.get("ref_max_10m00")
+
 MIGRATION_DOMAINS = ["1xbet.cm","1xbet.ci","1xbet.sn","1xbet.cd","1x-bet.cm"]
 GAME_URL_TMPL = "https://{dom}/service-api/LiveFeed/GetGameZip?id={gid}&lng=fr&cfview=0&isSubGames=true&GroupEvents=true&countevents=1000&grMode=4"
 FAIL_STREAK_LIMIT = 15
@@ -40,9 +57,9 @@ TARGET_130, TARGET_300, TARGET_600 = 130, 300, 600
 MISSING_LIMIT = 180
 TYPE_KEYWORDS = [k.strip().lower() for k in os.environ.get("TYPE_KEYWORDS", "short,subsoccer").split(",") if k.strip()]
 DEBUG = os.environ.get("DEBUG", "0") == "1"
-SAVE_PATH = Path(os.environ.get("SAVE_PATH", "./data/short_football_totals.csv")).expanduser()
+SAVE_PATH = Path(os.environ.get("SAVE_PATH", "/tmp/api_data/short_football_api.csv")).expanduser()
 SAVE_PATH.parent.mkdir(parents=True, exist_ok=True)
-STATE_PATH = Path(os.environ.get("LIVE_STATE_PATH", "./data/live_state.json"))
+STATE_PATH = Path(os.environ.get("LIVE_STATE_PATH", "/tmp/api_data/live_state.json"))
 STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
 IS_TTY = sys.stdout.isatty()
 TRACKED, SAVED = {}, []
@@ -132,7 +149,15 @@ def write_live_state(matches):
     try:
         out=[]
         for m in matches:
-            out.append({"match_id":str(m["id"]),"type":m["type"].replace("Short Football ",""),"teams":f"{m['team1']} vs {m['team2']}","sec":int(m["sec"]),"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":int(m["total"]),"total_2m10":None,"total_5m00":None,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":False,"rm":None,"signal":None})
+            _type = m["type"].replace("Short Football ","")
+            _total = int(m["total"])
+            _ref_max = get_ref_max(_type)
+            _is_anormal = False
+            _signal = None
+            if _ref_max is not None and _total > _ref_max:
+                _is_anormal = True
+                _signal = f"ALERTE - Total {_total} > REF MAX {_ref_max} ({_type})"
+            out.append({"match_id":str(m["id"]),"type":_type,"teams":f"{m['team1']} vs {m['team2']}","sec":int(m["sec"]),"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":_total,"total_2m10":None,"total_5m00":None,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":_is_anormal,"ref_max":_ref_max,"signal":_signal})
         payload={"updated_at":datetime.now(timezone.utc).isoformat(),"matches":out}
         tmp=STATE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
