@@ -63,6 +63,10 @@ STATE_PATH = Path(os.environ.get("LIVE_STATE_PATH", "/tmp/api_data/live_state.js
 STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
 IS_TTY = sys.stdout.isatty()
 TRACKED, SAVED = {}, []
+# --- Matchs finis gardés 10 min dans l'API ---
+# Sinon l'alerte finale disparaît 1 seconde après la fin du match.
+FINISHED = {}  # match_id -> dict complet (avec finished_at)
+FINISHED_KEEP_SEC = 600  # 10 minutes
 
 def now_str(): return datetime.now(timezone.utc).strftime("%H:%M:%S")
 def fmt_mmss(sec): return f"{int(sec)//60:02d}:{int(sec)%60:02d}"
@@ -147,7 +151,9 @@ def flush_to_csv():
     tmp.replace(SAVE_PATH)
 def write_live_state(matches):
     try:
+        now = datetime.now(timezone.utc)
         out=[]
+        live_ids=set()
         for m in matches:
             _type = m["type"].replace("Short Football ","")
             _total = int(m["total"])
@@ -159,8 +165,28 @@ def write_live_state(matches):
             if _ref_max is not None and _sec >= 600 and _total > _ref_max:
                 _is_anormal = True
                 _signal = f"ALERTE FINALE - Total {_total} > REF MAX {_ref_max} ({_type})"
-            out.append({"match_id":str(m["id"]),"type":_type,"teams":f"{m['team1']} vs {m['team2']}","sec":_sec,"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":_total,"total_2m10":None,"total_5m00":None,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":_is_anormal,"ref_max":_ref_max,"signal":_signal})
-        payload={"updated_at":datetime.now(timezone.utc).isoformat(),"matches":out}
+            entry={"match_id":str(m["id"]),"type":_type,"teams":f"{m['team1']} vs {m['team2']}","sec":_sec,"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":_total,"total_2m10":None,"total_5m00":None,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":_is_anormal,"ref_max":_ref_max,"signal":_signal,"status":"FINI" if _sec>=600 else "LIVE","finished_at":None}
+            live_ids.add(entry["match_id"])
+            # Si le match vient de finir, on le photographie pour le garder 10 min
+            if _sec>=600:
+                snap=dict(entry)
+                snap["finished_at"]=now.isoformat()
+                FINISHED[entry["match_id"]]=snap
+            out.append(entry)
+        # Ajoute les finis qui ont disparu du live, s'ils ont moins de 10 min
+        for mid, fin in list(FINISHED.items()):
+            try:
+                age=(now-datetime.fromisoformat(fin.get("finished_at") or now.isoformat())).total_seconds()
+            except:
+                age=9999
+            if age>FINISHED_KEEP_SEC:
+                del FINISHED[mid]
+                continue
+            if mid not in live_ids:
+                out.append(fin)
+        # Tri : LIVE d'abord, puis FINI
+        out.sort(key=lambda x: 0 if x.get("status")=="LIVE" else 1)
+        payload={"updated_at":now.isoformat(),"matches":out}
         tmp=STATE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         tmp.replace(STATE_PATH)
