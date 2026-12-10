@@ -151,13 +151,15 @@ def write_live_state(matches):
         for m in matches:
             _type = m["type"].replace("Short Football ","")
             _total = int(m["total"])
+            _sec = int(m["sec"])
             _ref_max = get_ref_max(_type)
+            # OPTION 2 - REF MAX GLOBAL FINAL UNIQUEMENT - alerte seulement si sec >= 600
             _is_anormal = False
             _signal = None
-            if _ref_max is not None and _total > _ref_max:
+            if _ref_max is not None and _sec >= 600 and _total > _ref_max:
                 _is_anormal = True
-                _signal = f"ALERTE - Total {_total} > REF MAX {_ref_max} ({_type})"
-            out.append({"match_id":str(m["id"]),"type":_type,"teams":f"{m['team1']} vs {m['team2']}","sec":int(m["sec"]),"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":_total,"total_2m10":None,"total_5m00":None,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":_is_anormal,"ref_max":_ref_max,"signal":_signal})
+                _signal = f"ALERTE FINALE - Total {_total} > REF MAX {_ref_max} ({_type})"
+            out.append({"match_id":str(m["id"]),"type":_type,"teams":f"{m['team1']} vs {m['team2']}","sec":_sec,"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":_total,"total_2m10":None,"total_5m00":None,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":_is_anormal,"ref_max":_ref_max,"signal":_signal})
         payload={"updated_at":datetime.now(timezone.utc).isoformat(),"matches":out}
         tmp=STATE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
