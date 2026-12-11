@@ -5,22 +5,35 @@ import requests, json, gzip, zlib, time, os, sys, shutil, csv
 from datetime import datetime, timezone
 from pathlib import Path
 
-# --- REF MAX - calcule sur 16597 lignes ---
+# --- SEUL JSON UTILISE : ref_max.json (GitHub) = CONDITIONNEL ---
+# Pas un seul chiffre par type. Chaque total a son propre max.
+# by_2m10 : total_2m10 -> max total_5m00
+# by_5m00 : total_5m00 -> max total final
 try:
-    REF_MAX_DATA = json.loads(Path("ref_max.json").read_text(encoding="utf-8"))
+    COND_DATA = json.loads(Path("ref_max.json").read_text(encoding="utf-8"))
 except:
     try:
-        REF_MAX_DATA = json.loads(Path(__file__).parent.joinpath("ref_max.json").read_text(encoding="utf-8"))
+        COND_DATA = json.loads(Path(__file__).parent.joinpath("ref_max.json").read_text(encoding="utf-8"))
     except:
-        REF_MAX_DATA = {}
+        COND_DATA = {}
 
-def get_ref_max(match_type):
-    if not match_type:
-        return None
-    d = REF_MAX_DATA.get(match_type.strip())
-    if not d:
-        return None
-    return d.get("ref_max_10m00")
+def get_max_5m00_cond(match_type, t_2m10):
+    if t_2m10 is None: return None
+    d = COND_DATA.get((match_type or "").strip())
+    if not d: return None
+    return d.get("by_2m10", {}).get(str(int(t_2m10)))
+
+def get_max_final_cond(match_type, t_5m00):
+    if t_5m00 is None: return None
+    d = COND_DATA.get((match_type or "").strip())
+    if not d: return None
+    return d.get("by_5m00", {}).get(str(int(t_5m00)))
+
+# Mémoire du match en live : total à 2m10 et à 5m00, capturés une fois
+COND = {}
+# Matchs finis gardés 10 min dans l'API
+FINISHED = {}
+FINISHED_KEEP_SEC = 600
 
 MIGRATION_DOMAINS = ["1xbet.cm","1xbet.ci","1xbet.sn","1xbet.cd","1x-bet.cm"]
 GAME_URL_TMPL = "https://{dom}/service-api/LiveFeed/GetGameZip?id={gid}&lng=fr&cfview=0&isSubGames=true&GroupEvents=true&countevents=1000&grMode=4"
@@ -61,12 +74,10 @@ SAVE_PATH = Path(os.environ.get("SAVE_PATH", "/tmp/api_data/short_football_api.c
 SAVE_PATH.parent.mkdir(parents=True, exist_ok=True)
 STATE_PATH = Path(os.environ.get("LIVE_STATE_PATH", "/tmp/api_data/live_state.json"))
 STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+ALERTS_PATH = Path(os.environ.get("LIVE_ALERTS_PATH", "/tmp/api_data/live_alerts.json"))
+ALERTS_PATH.parent.mkdir(parents=True, exist_ok=True)
 IS_TTY = sys.stdout.isatty()
 TRACKED, SAVED = {}, []
-# --- Matchs finis gardés 10 min dans l'API ---
-# Sinon l'alerte finale disparaît 1 seconde après la fin du match.
-FINISHED = {}  # match_id -> dict complet (avec finished_at)
-FINISHED_KEEP_SEC = 600  # 10 minutes
 
 def now_str(): return datetime.now(timezone.utc).strftime("%H:%M:%S")
 def fmt_mmss(sec): return f"{int(sec)//60:02d}:{int(sec)%60:02d}"
@@ -158,22 +169,38 @@ def write_live_state(matches):
             _type = m["type"].replace("Short Football ","")
             _total = int(m["total"])
             _sec = int(m["sec"])
-            _ref_max = get_ref_max(_type)
-            # OPTION 2 - REF MAX GLOBAL FINAL UNIQUEMENT - alerte seulement si sec >= 600
-            _is_anormal = False
-            _signal = None
-            if _ref_max is not None and _sec >= 600 and _total > _ref_max:
-                _is_anormal = True
-                _signal = f"ALERTE FINALE - Total {_total} > REF MAX {_ref_max} ({_type})"
-            entry={"match_id":str(m["id"]),"type":_type,"teams":f"{m['team1']} vs {m['team2']}","sec":_sec,"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":_total,"total_2m10":None,"total_5m00":None,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":_is_anormal,"ref_max":_ref_max,"signal":_signal,"status":"FINI" if _sec>=600 else "LIVE","finished_at":None}
+            # --- LOGIQUE CONDITIONNELLE, sans ecrasement ---
+            _mid = str(m["id"])
+            if _mid not in COND: COND[_mid] = {"t130": None, "t300": None}
+            if COND[_mid]["t130"] is None and _sec >= 130: COND[_mid]["t130"] = _total
+            if COND[_mid]["t300"] is None and _sec >= 300: COND[_mid]["t300"] = _total
+            _t130 = COND[_mid]["t130"]
+            _t300 = COND[_mid]["t300"]
+            # MI-TEMPS : total à 5m00 > max 5m00 des matchs qui avaient le même total à 2m10
+            _ref_mitemps = get_max_5m00_cond(_type, _t130)
+            # FINALE : total final > max final des matchs qui avaient le même total à 5m00
+            _ref_finale = get_max_final_cond(_type, _t300)
+            _is_anormal_5m00 = False
+            _is_anormal_final = False
+            _signal_5m00 = None
+            _signal_final = None
+            if _ref_mitemps is not None and _sec >= 300 and _total > _ref_mitemps:
+                _is_anormal_5m00 = True
+                _signal_5m00 = f"ALERTE MI-TEMPS - Total 5m00 {_total} > MAX 5m00 {_ref_mitemps} (2m10={_t130}, {_type})"
+            if _ref_finale is not None and _sec >= 600 and _total > _ref_finale:
+                _is_anormal_final = True
+                _signal_final = f"ALERTE FINALE - Total final {_total} > MAX final {_ref_finale} (5m00={_t300}, {_type})"
+            _is_anormal = _is_anormal_5m00 or _is_anormal_final
+            _signals = [s for s in [_signal_5m00, _signal_final] if s]
+            _signal = " | ".join(_signals) if _signals else None
+            _signal_type = "MI-TEMPS + FINALE" if len(_signals) == 2 else (_signal_5m00 and "MI-TEMPS") or (_signal_final and "FINALE") or None
+            entry={"match_id":str(m["id"]),"type":_type,"teams":f"{m['team1']} vs {m['team2']}","sec":_sec,"minute":fmt_mmss(m["sec"]),"score":f"{m['score1']}-{m['score2']}","total":_total,"total_2m10":_t130,"total_5m00":_t300,"odds_1":m.get("c1"),"odds_X":m.get("cX"),"odds_2":m.get("c2"),"odds_over":None,"odds_under":None,"is_anormal":_is_anormal,"is_anormal_5m00":_is_anormal_5m00,"is_anormal_final":_is_anormal_final,"ref_max_cond_5m00":_ref_mitemps,"ref_max_cond_final":_ref_finale,"signal":_signal,"signals":_signals,"signal_5m00":_signal_5m00,"signal_final":_signal_final,"signal_type":_signal_type,"status":"FINI" if _sec>=600 else "LIVE","finished_at":None}
             live_ids.add(entry["match_id"])
-            # Si le match vient de finir, on le photographie pour le garder 10 min
             if _sec>=600:
                 snap=dict(entry)
                 snap["finished_at"]=now.isoformat()
                 FINISHED[entry["match_id"]]=snap
             out.append(entry)
-        # Ajoute les finis qui ont disparu du live, s'ils ont moins de 10 min
         for mid, fin in list(FINISHED.items()):
             try:
                 age=(now-datetime.fromisoformat(fin.get("finished_at") or now.isoformat())).total_seconds()
@@ -184,12 +211,16 @@ def write_live_state(matches):
                 continue
             if mid not in live_ids:
                 out.append(fin)
-        # Tri : LIVE d'abord, puis FINI
         out.sort(key=lambda x: 0 if x.get("status")=="LIVE" else 1)
         payload={"updated_at":now.isoformat(),"matches":out}
         tmp=STATE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         tmp.replace(STATE_PATH)
+        alerts=[m for m in out if m.get("is_anormal")]
+        alerts_payload={"updated_at":now.isoformat(),"count":len(alerts),"alerts":alerts}
+        tmp2=ALERTS_PATH.with_suffix(".tmp")
+        tmp2.write_text(json.dumps(alerts_payload, ensure_ascii=False), encoding="utf-8")
+        tmp2.replace(ALERTS_PATH)
     except Exception as e:
         print(f"[STATE] {e}", flush=True)
 def update_tracking(matches):
