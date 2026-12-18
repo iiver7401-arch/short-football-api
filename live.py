@@ -169,16 +169,13 @@ def write_live_state(matches):
             _type = m["type"].replace("Short Football ","")
             _total = int(m["total"])
             _sec = int(m["sec"])
-            # --- LOGIQUE CONDITIONNELLE, sans ecrasement ---
             _mid = str(m["id"])
             if _mid not in COND: COND[_mid] = {"t130": None, "t300": None}
             if COND[_mid]["t130"] is None and _sec >= 130: COND[_mid]["t130"] = _total
             if COND[_mid]["t300"] is None and _sec >= 300: COND[_mid]["t300"] = _total
             _t130 = COND[_mid]["t130"]
             _t300 = COND[_mid]["t300"]
-            # MI-TEMPS : total à 5m00 > max 5m00 des matchs qui avaient le même total à 2m10
             _ref_mitemps = get_max_5m00_cond(_type, _t130)
-            # FINALE : total final > max final des matchs qui avaient le même total à 5m00
             _ref_finale = get_max_final_cond(_type, _t300)
             _is_anormal_5m00 = False
             _is_anormal_final = False
@@ -268,7 +265,156 @@ def main():
         output = render_table(matches,total,last_error)
         if IS_TTY: os.system("cls" if os.name=="nt" else "clear")
         print(output, flush=True)
+        for _ligne in list(P95_LINES): print(_ligne, flush=True)
         time.sleep(max(0.0,POLL_INTERVAL-(time.monotonic()-t0)))
+
+# ================= AJOUT P95 + OVER =================
+# UNDER : ligne = total + ceil(P95) + 0.5, alerte des qu'elle apparait
+# OVER  : ligne = total + k - 0.5, alerte seulement si cote >= cote juste + 0.03
+# DELTA1 : checkpoint 2m10, surveillance jusqu'a 4m00
+# DELTA2 : checkpoint 5m00, surveillance jusqu'a 8m30
+# P95_LINES garde TOUTES les lignes, reaffichees apres chaque clear.
+import math as _math
+import threading as _threading
+P95_TABLE={"5x5":(3,4),"4x4 l2":(4,4.8),"3x3 l2":(4,5),"4x4":(4,5),"3x3":(4,5),"3x3 l1":(4,5),"d1":(7,9),"2x2":(7,10),"2x2 l2":(7,9),"subsoccer":(9,11)}
+# OVER : type -> ((k DELTA1, cote juste), (k DELTA2, cote juste))
+OVER_TABLE={
+ "2x2":      ((3,1.12),(3,1.09)),
+ "2x2 l2":   ((3,1.09),(3,1.06)),
+ "3x3":      ((1,1.11),(1,1.13)),
+ "3x3 l1":   ((1,1.09),(1,1.09)),
+ "3x3 l2":   ((1,1.15),(1,1.14)),
+ "4x4":      ((1,1.14),(1,1.10)),
+ "4x4 l2":   ((1,1.16),(1,1.14)),
+ "5x5":      ((1,1.25),(1,1.23)),
+ "d1":       ((3,1.12),(2,1.10)),
+ "subsoccer":((3,1.13),(3,1.11)),
+}
+OVER_MARGE=0.03
+# (checkpoint, index, nom, onglet, limite surveillance)
+P95_CP=[(130,0,"DELTA1 2m10","1ere mi-temps",240),(300,1,"DELTA2 5m00","temps reglementaire",510)]
+P95_LOG=Path(os.environ.get("P95_ALERTS_LOG","/tmp/api_data/p95_alerts.log"))
+P95_LINES=[]
+def _p95_print(txt):
+    P95_LINES.append(txt)
+    try:
+        P95_LOG.parent.mkdir(parents=True,exist_ok=True)
+        with open(P95_LOG,"a",encoding="utf-8") as f: f.write(txt+"\n")
+    except Exception:
+        pass
+def _p95_cotes_dans(ge,t_voulu):
+    out={}
+    def walk(x):
+        if isinstance(x,dict):
+            if x.get("T")==t_voulu and x.get("P") is not None and x.get("C"): out[float(x["P"])]=float(x["C"])
+            for v in x.values(): walk(v)
+        elif isinstance(x,list):
+            for i in x: walk(i)
+    for g in (ge or []):
+        if isinstance(g,dict) and g.get("G")==17: walk(g)
+    return out
+def _p95_etiquette(sg):
+    return " | ".join(v for k,v in sg.items() if k not in ("GE","E","AE") and isinstance(v,str))
+def _p95_est_1ere(txt):
+    t=txt.lower()
+    return "1ère" in t or "1ere" in t or "1st" in t or "first half" in t or ("1" in t and "mi-temps" in t)
+def _p95_cotes(session,mid,onglet,t_voulu):
+    # t_voulu : 10 = UNDER, 9 = OVER
+    try:
+        v=decode(session.get(f"https://1xbet.cm/service-api/LiveFeed/GetGameZip?id={mid}&lng=fr&cfview=0&isSubGames=true&GroupEvents=true&countevents=250&partner=1&marketType=1&isNewBuilder=true",headers=HEADERS,timeout=10)).get("Value",{}) or {}
+    except Exception:
+        return {}
+    sgs=v.get("SG") or []
+    if onglet=="1ere mi-temps":
+        for sg in sgs:
+            if isinstance(sg,dict) and _p95_est_1ere(_p95_etiquette(sg)): return _p95_cotes_dans(sg.get("GE"),t_voulu)
+        return {}
+    u=_p95_cotes_dans(v.get("GE"),t_voulu)
+    if u: return u
+    for sg in sgs:
+        if isinstance(sg,dict) and not _p95_est_1ere(_p95_etiquette(sg)):
+            u=_p95_cotes_dans(sg.get("GE"),t_voulu)
+            if u: return u
+    return {}
+def _p95_alerte(titre,txt):
+    bloc="\n"+"="*60+"\n🔔 "+titre+"\n"+txt+"\n"+"="*60
+    _p95_print(bloc)
+    print("\a\a\a",flush=True)
+    os.system("termux-media-player play /system/media/audio/ringtones/Terminated.ogg >/dev/null 2>&1 &")
+def _p95_loop():
+    session=requests.Session()
+    surv_under={}  # (mid, checkpoint) -> infos, ligne FIXE
+    surv_over={}
+    deja_crees=set()
+    _p95_print("[P95] Surveillance UNDER P95,5 + OVER demarree | DELTA1 jusqu'a 4m00 | DELTA2 jusqu'a 8m30")
+    while True:
+        try:
+            vals=decode(session.get("https://1xbet.cm/service-api/LiveFeed/Get1x2_Zip?sports=1&count=1000&lng=fr&mode=4&getEmpty=true",headers=HEADERS,timeout=10)).get("Value",[]) or []
+        except Exception:
+            time.sleep(5); continue
+        shorts=[e for e in vals if "short" in str(e.get("LE","")).lower() or "subsoccer" in str(e.get("LE","")).lower()]
+        par_id={}
+        for ev in shorts:
+            mid=ev.get("I"); typ=str(ev.get("LE","")).replace("Short Football","").strip(); cle=typ.lower()
+            if cle not in P95_TABLE: continue
+            sc=ev.get("SC",{}) or {}; fs=sc.get("FS",{}) or {}
+            try:
+                total=int(fs.get("S1") or 0)+int(fs.get("S2") or 0); sec=int(sc.get("TS") or 0)
+            except Exception:
+                continue
+            par_id[mid]=(ev,typ,cle,total,sec)
+            for cible,idx,nom,onglet,limite in P95_CP:
+                if (mid,cible) in deja_crees: continue
+                if cible<=sec<=cible+25:
+                    deja_crees.add((mid,cible))
+                    base={"nom":nom,"onglet":onglet,"limite":limite,"typ":typ,"o1":ev.get("O1"),"o2":ev.get("O2"),"total_cp":total,"premier":True}
+                    surv_under[(mid,cible)]=dict(base,ligne=total+_math.ceil(P95_TABLE[cle][idx])+0.5,p95=P95_TABLE[cle][idx])
+                    if cle in OVER_TABLE:
+                        k,cote_juste=OVER_TABLE[cle][idx]
+                        surv_over[(mid,cible)]=dict(base,ligne=total+k-0.5,k=k,cote_juste=cote_juste)
+        # --- Verification UNDER ---
+        for cle_surv in list(surv_under.keys()):
+            mid,cible=cle_surv
+            infos=surv_under[cle_surv]
+            if mid not in par_id: continue
+            ev,typ,cle,total,sec=par_id[mid]
+            heure=datetime.now().strftime("%H:%M:%S")
+            if sec>infos["limite"]:
+                _p95_print(f"[P95] {heure} | {infos['nom']} | {infos['typ']} | {infos['o1']} vs {infos['o2']} | UNDER {infos['ligne']} jamais apparu, surveillance terminee a {infos['limite']//60}m{infos['limite']%60:02d}")
+                del surv_under[cle_surv]
+                continue
+            u=_p95_cotes(session,mid,infos["onglet"],10)
+            if infos["ligne"] in u:
+                _p95_alerte("ALERTE UNDER P95,5",f"{heure} | {infos['nom']} | {infos['onglet']} | {infos['typ']} | {infos['o1']} vs {infos['o2']}\ntotal au checkpoint={infos['total_cp']} | total actuel={total} | minute={sec//60}m{sec%60:02d} | P95={infos['p95']} | UNDER {infos['ligne']} @ {u[infos['ligne']]}")
+                del surv_under[cle_surv]
+            elif infos["premier"]:
+                infos["premier"]=False
+                dispo=" ".join(str(x) for x in sorted(u)) or "aucune"
+                _p95_print(f"[P95] {heure} | {infos['nom']} | {infos['onglet']} | {infos['typ']} | {infos['o1']} vs {infos['o2']} | total={infos['total_cp']} | cherche UNDER {infos['ligne']} : ABSENTE | dispo: {dispo} | surveillance jusqu'a {infos['limite']//60}m{infos['limite']%60:02d}")
+        # --- Verification OVER ---
+        for cle_surv in list(surv_over.keys()):
+            mid,cible=cle_surv
+            infos=surv_over[cle_surv]
+            if mid not in par_id: continue
+            ev,typ,cle,total,sec=par_id[mid]
+            heure=datetime.now().strftime("%H:%M:%S")
+            if sec>infos["limite"]:
+                _p95_print(f"[OVER] {heure} | {infos['nom']} | {infos['typ']} | {infos['o1']} vs {infos['o2']} | OVER {infos['ligne']} jamais a cote >= {infos['cote_juste']+OVER_MARGE:.2f}, surveillance terminee a {infos['limite']//60}m{infos['limite']%60:02d}")
+                del surv_over[cle_surv]
+                continue
+            o=_p95_cotes(session,mid,infos["onglet"],9)
+            cote=o.get(infos["ligne"])
+            if cote is not None and cote>=infos["cote_juste"]+OVER_MARGE:
+                _p95_alerte("ALERTE OVER",f"{heure} | {infos['nom']} | {infos['onglet']} | {infos['typ']} | {infos['o1']} vs {infos['o2']}\ntotal au checkpoint={infos['total_cp']} | total actuel={total} | minute={sec//60}m{sec%60:02d} | k={infos['k']} | OVER {infos['ligne']} @ {cote} | cote juste {infos['cote_juste']}")
+                del surv_over[cle_surv]
+            elif infos["premier"]:
+                infos["premier"]=False
+                dispo=" ".join(f"{x}@{o[x]}" for x in sorted(o)) or "aucune"
+                _p95_print(f"[OVER] {heure} | {infos['nom']} | {infos['onglet']} | {infos['typ']} | {infos['o1']} vs {infos['o2']} | total={infos['total_cp']} | cherche OVER {infos['ligne']} @ >= {infos['cote_juste']+OVER_MARGE:.2f} | dispo: {dispo} | surveillance jusqu'a {infos['limite']//60}m{infos['limite']%60:02d}")
+        time.sleep(2)
+_threading.Thread(target=_p95_loop,daemon=True).start()
+# ================= FIN AJOUT P95 + OVER =================
+
 if __name__=="__main__":
     while True:
         try: main()
